@@ -6,17 +6,18 @@ A sovereign, zero-cost personal local AI infrastructure engineered for Windows 1
 
 ## 📌 Architecture & Design Concept
 
-Running local Large Language Models (LLMs) locally requires high-speed SSD storage and VRAM for real-time inference, but model weights quickly fill up a 512 GB laptop SSD.
+Running local Large Language Models (LLMs) requires high-speed SSD storage and VRAM for real-time inference, but model weights quickly fill up a laptop SSD.
 
-This project implements a **two-tier storage architecture**:
+This project implements a **two-tier storage architecture with a native, zero-dependency WebUI**:
 
 ```
 +---------------------------------------------------------------------------------+
 |                               WINDOWS 11 LAPTOP                                 |
 |                                                                                 |
 |   +-------------------------------------------------------------------------+   |
-|   |                         OPEN WEBUI (PORT 8080)                          |   |
-|   |                Modern ChatGPT-style Web Interface                       |   |
+|   |                        NATIVE WEBUI (PORT 8080)                         |   |
+|   |          Multi-Turn Chat, DeepSeek-R1 Reasoner, Model Manager           |   |
+|   |          Prism.js Syntax Highlighting, Local Storage History            |   |
 |   +-------------------------------------------------------------------------+   |
 |                                        │                                        |
 |                                        ▼                                        |
@@ -43,7 +44,7 @@ This project implements a **two-tier storage architecture**:
 
 ### 2. ❄️ Cold Tier (5 TB Google Drive Cloud Archive)
 - **Cloud Library Path**: `Google Drive/AI-Library/Models/`, `Backups/`, `Configurations/`.
-- **Purpose**: Acts as an unlimited cloud vault for all your downloaded models. When you want to experiment with multiple 7B, 8B, 14B, or vision models without consuming your 512 GB SSD, you archive inactive models to Google Drive.
+- **Purpose**: Acts as an unlimited cloud vault for all your downloaded models. When you want to experiment with multiple 7B, 8B, 14B, or vision models without consuming your SSD, you archive inactive models to Google Drive.
 - **Instant Restore**: Restoring an archived model copies layer blobs directly back to Ollama without downloading them from the internet again.
 
 ---
@@ -56,9 +57,34 @@ Optimized specifically for **NVIDIA RTX 4050 (6 GB VRAM) + 16 GB RAM**:
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Qwen 2.5 (7B)** | `Q4_K_M` | ~4.7 GB | ~5.2 GB (100% GPU) | ~35–45 tok/s | Coding, logic, tool use, general assistant |
 | **Llama 3.2 (3B)** | `Q4_K_M` | ~2.0 GB | ~2.6 GB (100% GPU) | ~70+ tok/s | Ultra-low latency, instant summaries |
-| **Llama 3.1 (8B)** | `Q4_0` | ~4.7 GB | ~5.4 GB (100% GPU) | ~30–40 tok/s | Prose, creative writing, roleplay |
+| **DeepSeek-R1 (8B)** | `Q4_K_M` | ~4.9 GB | ~5.5 GB (100% GPU) | ~30–38 tok/s | Deep mathematical & logical reasoning |
 | **Phi 3.5 / 4-mini (3.8B)** | `Q4_K_M` | ~2.3 GB | ~3.0 GB (100% GPU) | ~55 tok/s | Concise mathematical & analytical reasoning |
 | **Gemma 2 (2B)** | `Q4_K_M` | ~1.6 GB | ~2.2 GB (100% GPU) | ~80 tok/s | Fast conversational Q&A |
+| **Nomic-Embed-Text** | `F16` | ~274 MB | ~0.4 GB (GPU) | Instant | Vector embeddings for private RAG |
+
+---
+
+## 🌟 Native WebUI Features (`webui/`)
+
+The system comes with a modern, zero-dependency, private browser client:
+* **Multi-Turn Persistent Chat**: Complete session history stored in browser `localStorage`, with search, auto-titling, renaming, and deletion.
+* **DeepSeek Reasoning Accordion**: Native parsing for `<think>...</think>` tokens, displaying expandable reasoning steps without cluttering the chat.
+* **Code Highlighting & Copy**: Prism.js syntax highlighting with language detection and a floating "Copy Code" button with visual feedback.
+* **Model Manager Modal**: Pull new models directly with live streaming download progress bars, view parameter sizes, and delete models with one click.
+* **Persona Selector**: Instant switching between General Assistant, Senior Fullstack Architect, Expert Code Debugger, and Concise Terminal Specialist.
+* **Inference Parameter Sliders**: Real-time control of Temperature, Top-P, and Context Window (2K, 4K, 8K, 16K).
+* **Export Chat**: One-click export of any conversation thread to structured Markdown (`.md`).
+* **Resilient Launcher**: Self-hosted via Python or native Windows .NET `HttpListener` fallback—no Node.js or Docker required.
+
+---
+
+## 🚀 One-Click Launch
+
+Double-click `start-webui.bat` or run:
+```powershell
+.\start-webui.ps1
+```
+This automatically verifies the Ollama GPU daemon, checks storage tiers, starts the server on `http://localhost:8080`, and opens your default browser.
 
 ---
 
@@ -86,20 +112,7 @@ Instantly copies the blobs and manifest from Google Drive back to the local SSD 
 
 ---
 
-## 🌐 Open WebUI Setup (ChatGPT Interface)
-
-To run the local browser interface:
-
-```powershell
-# Using Python virtual environment or Docker:
-pip install open-webui
-open-webui serve
-```
-Then open your browser at **`http://localhost:8080`**.
-
----
-
-## 🔒 Security & Privacy Notice
-- **100% Private**: All prompts and model generations stay strictly on your local hardware.
-- **Zero API Costs**: No OpenAI, Anthropic, or cloud GPU fees.
-- **Safe Secrets**: No API keys or tokens are ever committed to this repository.
+## 🔒 Security & Privacy Guarantees
+- 100% Offline & Sovereign: Never phones home or sends prompts to third-party APIs.
+- Memory Isolation: Contexts exist only in your browser's private local storage.
+- Free & Unmetered: Zero subscription fees, zero rate limits.

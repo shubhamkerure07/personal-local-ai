@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    One-Click Launcher for Personal Local AI System (Open WebUI + Ollama)
+    One-Click Launcher for Personal Local AI System
 .DESCRIPTION
-    Ensures Ollama daemon is running with GPU acceleration, starts Open WebUI
-    in the isolated Python virtual environment, and opens your browser.
+    Launches Ollama with NVIDIA RTX 4050 GPU acceleration, starts the local
+    ChatGPT-style WebUI server on port 8080, and opens your web browser.
 #>
 
 [CmdletBinding()]
@@ -16,16 +16,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$venvDir = Join-Path $scriptDir "venv"
-$venvPython = Join-Path $venvDir "Scripts\python.exe"
-$venvPip = Join-Path $venvDir "Scripts\pip.exe"
-$venvWebUI = Join-Path $venvDir "Scripts\open-webui.exe"
+if (-not $scriptDir) {
+    $scriptDir = "C:\Users\Shubham\.gemini\antigravity\scratch\personal-local-ai"
+}
+$webUiDir = Join-Path $scriptDir "webui"
 
 Write-Host "`n========================================================" -ForegroundColor Cyan
 Write-Host "   🚀 PERSONAL LOCAL AI SYSTEM: ONE-CLICK LAUNCHER       " -ForegroundColor Cyan
 Write-Host "========================================================`n" -ForegroundColor Cyan
 
-# 1. Check Ollama Daemon
+# 1. Check & Ensure Ollama Engine is Running
 Write-Host "[1/3] Checking Ollama engine status..." -ForegroundColor Yellow
 $ollamaRunning = $false
 try {
@@ -40,35 +40,62 @@ try {
         Start-Sleep -Seconds 3
         Write-Host "  -> Ollama engine started successfully." -ForegroundColor Green
     } else {
-        Write-Host "  -> Ollama binary not found at $ollamaExe. Please verify installation." -ForegroundColor Red
+        Write-Host "  -> Ollama binary not found at $ollamaExe." -ForegroundColor Red
     }
 }
 
-# 2. Check Virtual Environment & Open WebUI Package
-Write-Host "[2/3] Checking Open WebUI environment..." -ForegroundColor Yellow
-if (-not (Test-Path $venvPython)) {
-    Write-Host "  -> Initializing virtual environment at $venvDir..." -ForegroundColor Yellow
-    python -m venv $venvDir
+# 2. Check Storage Status
+Write-Host "[2/3] Checking storage tiering..." -ForegroundColor Yellow
+$managerScript = Join-Path $scriptDir "ai-model-manager.ps1"
+if (Test-Path $managerScript) {
+    try {
+        & powershell -ExecutionPolicy Bypass -File $managerScript status
+    } catch {
+        Write-Host "  -> Note: Storage tiering check skipped." -ForegroundColor Gray
+    }
 }
 
-if (-not (Test-Path $venvWebUI)) {
-    Write-Host "  -> Installing Open WebUI (first-time setup)..." -ForegroundColor Yellow
-    & $venvPip install --quiet open-webui
-    Write-Host "  -> Open WebUI package installed successfully." -ForegroundColor Green
-} else {
-    Write-Host "  -> Open WebUI is ready." -ForegroundColor Green
-}
-
-# 3. Launch Open WebUI & Browser
-Write-Host "[3/3] Starting Open WebUI server on port $Port..." -ForegroundColor Yellow
-Write-Host "`nAccess your local ChatGPT-style interface at:" -ForegroundColor Cyan
+# 3. Launch WebUI and Open Browser
+Write-Host "`n[3/3] Starting Local WebUI on http://localhost:$Port..." -ForegroundColor Yellow
+Write-Host "`nAccess your private ChatGPT-style interface at:" -ForegroundColor Cyan
 Write-Host "👉 http://localhost:$Port`n" -ForegroundColor Green
-Write-Host "Press Ctrl+C at any time to stop the server.`n" -ForegroundColor Gray
+Write-Host "Press Ctrl+C at any time in this window to stop the WebUI server.`n" -ForegroundColor Gray
 
 Start-Process "http://localhost:$Port"
 
-# Set environment variables for Open WebUI
-$env:OLLAMA_BASE_URL = $OllamaUrl
-$env:PORT = $Port
-
-& $venvWebUI serve --port $Port
+# Check if Python is available, otherwise use pure PowerShell HttpListener
+$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+if ($pythonCmd) {
+    python -m http.server $Port --directory $webUiDir
+} else {
+    Write-Host "Serving via native Windows HTTP listener..." -ForegroundColor Gray
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$Port/")
+    $listener.Start()
+    try {
+        while ($listener.IsListening) {
+            $context = $listener.GetContext()
+            $requestPath = $context.Request.Url.LocalPath.TrimStart('/')
+            if (-not $requestPath) { $requestPath = "index.html" }
+            $filePath = Join-Path $webUiDir $requestPath
+            if (Test-Path $filePath -PathType Leaf) {
+                $bytes = [System.IO.File]::ReadAllBytes($filePath)
+                $ext = [System.IO.Path]::GetExtension($filePath).ToLower()
+                $mime = switch ($ext) {
+                    ".html" { "text/html; charset=utf-8" }
+                    ".js"   { "application/javascript; charset=utf-8" }
+                    ".css"  { "text/css; charset=utf-8" }
+                    ".json" { "application/json; charset=utf-8" }
+                    default { "application/octet-stream" }
+                }
+                $context.Response.ContentType = $mime
+                $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+            } else {
+                $context.Response.StatusCode = 404
+            }
+            $context.Response.Close()
+        }
+    } finally {
+        $listener.Stop()
+    }
+}
