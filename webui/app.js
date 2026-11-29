@@ -7,6 +7,29 @@
 // 1. CONSTANTS & SYSTEM PROMPTS
 // ==========================================
 const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeOllamaHost(host) {
+  const candidate = (host || '').trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to default local host if invalid URL
+  }
+  return DEFAULT_OLLAMA_HOST;
+}
 const STORAGE_KEYS = {
   CHATS: 'local_ai_chats_v2',
   ACTIVE_CHAT_ID: 'local_ai_active_chat_id_v2',
@@ -57,7 +80,9 @@ class SettingsStore {
   load() {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      return saved ? { ...this.defaults, ...JSON.parse(saved) } : { ...this.defaults };
+      const merged = saved ? { ...this.defaults, ...JSON.parse(saved) } : { ...this.defaults };
+      merged.ollamaHost = normalizeOllamaHost(merged.ollamaHost);
+      return merged;
     } catch {
       return { ...this.defaults };
     }
@@ -65,7 +90,12 @@ class SettingsStore {
 
   save(newSettings) {
     this.settings = { ...this.settings, ...newSettings };
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(this.settings));
+    this.settings.ollamaHost = normalizeOllamaHost(this.settings.ollamaHost);
+    try {
+      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(this.settings));
+    } catch (err) {
+      console.warn('Could not persist settings:', err);
+    }
   }
 
   get(key) {
@@ -95,15 +125,19 @@ class ChatStore {
   }
 
   saveAll() {
-    localStorage.setItem(STORAGE_KEYS.CHATS, JSON.stringify(this.chats));
-    if (this.activeId) {
-      localStorage.setItem(STORAGE_KEYS.ACTIVE_CHAT_ID, this.activeId);
+    try {
+      localStorage.setItem(STORAGE_KEYS.CHATS, JSON.stringify(this.chats));
+      if (this.activeId) {
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_CHAT_ID, this.activeId);
+      }
+    } catch (err) {
+      console.warn('Could not persist chat history:', err);
     }
   }
 
   createNewChat(title = 'New Conversation') {
     const newChat = {
-      id: 'chat_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+      id: 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       title: title,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -515,12 +549,13 @@ class AppController {
 
   handleSaveSettings() {
     this.settingsStore.save({
-      ollamaHost: this.settingOllamaHost.value.trim() || DEFAULT_OLLAMA_HOST,
+      ollamaHost: normalizeOllamaHost(this.settingOllamaHost.value),
       temperature: parseFloat(this.settingTemp.value),
       topP: parseFloat(this.settingTopP.value),
       numCtx: parseInt(this.settingNumCtx.value, 10),
       persona: this.personaSelect.value
     });
+    this.settingOllamaHost.value = this.settingsStore.get('ollamaHost');
     this.closeSettingsModal();
     this.checkOllamaHealth();
   }
@@ -776,17 +811,30 @@ class AppController {
   formatAssistantContent(content) {
     if (!content) return '';
 
-    // Extract DeepSeek reasoning <think> blocks
-    let processed = content;
-    processed = processed.replace(/<think>([\s\S]*?)<\/think>/gi, (match, p1) => {
-      return `<details class="reasoning-box"><summary>🧠 Thinking Process (DeepSeek Reasoner)</summary><div class="reasoning-content">${DOMPurify.sanitize(p1.trim())}</div></details>`;
+    // Extract DeepSeek reasoning <think> blocks safely before Markdown parsing
+    const thinkBlocks = [];
+    const processed = content.replace(/<think>([\s\S]*?)<\/think>/gi, (_match, p1) => {
+      const token = `@@THOUGHT_BLOCK_${thinkBlocks.length}@@`;
+      thinkBlocks.push(
+        `<details class="reasoning-box"><summary>🧠 Thinking Process (DeepSeek Reasoner)</summary><div class="reasoning-content">${escapeHtml(p1.trim())}</div></details>`
+      );
+      return token;
     });
 
-    // Parse Markdown with marked.js
-    let html = marked.parse(processed);
+    // Parse & sanitize Markdown (fall back to escaped text if CDN scripts are offline)
+    let html = typeof marked !== 'undefined'
+      ? marked.parse(processed)
+      : escapeHtml(processed).replace(/\n/g, '<br>');
 
-    // Sanitize with DOMPurify
-    html = DOMPurify.sanitize(html);
+    if (typeof DOMPurify !== 'undefined') {
+      html = DOMPurify.sanitize(html);
+    } else if (typeof marked !== 'undefined') {
+      html = escapeHtml(processed).replace(/\n/g, '<br>');
+    }
+
+    thinkBlocks.forEach((blockHtml, idx) => {
+      html = html.replace(`@@THOUGHT_BLOCK_${idx}@@`, blockHtml);
+    });
 
     // Wrap pre/code blocks with headers and copy buttons
     const tempDiv = document.createElement('div');
@@ -804,7 +852,7 @@ class AppController {
       const header = document.createElement('div');
       header.className = 'code-header';
       header.innerHTML = `
-        <span class="font-mono text-gray-400 font-semibold uppercase text-[11px]">${lang}</span>
+        <span class="font-mono text-gray-400 font-semibold uppercase text-[11px]">${escapeHtml(lang)}</span>
         <button class="copy-code-btn hover:text-white flex items-center space-x-1 text-[11px] transition">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
           <span>Copy</span>
@@ -815,8 +863,10 @@ class AppController {
       container.appendChild(header);
       container.appendChild(pre);
 
-      // Trigger Prism highlighting
-      Prism.highlightElement(codeEl);
+      // Trigger Prism highlighting when available
+      if (typeof Prism !== 'undefined') {
+        Prism.highlightElement(codeEl);
+      }
     });
 
     return tempDiv.innerHTML;
@@ -916,7 +966,7 @@ class AppController {
         assistantBubble.innerHTML += '<p class="text-xs text-yellow-500 italic mt-2">[Generation stopped by user]</p>';
         this.chatStore.addMessage(activeChat.id, 'assistant', streamBuffer + ' [Stopped]');
       } else {
-        assistantBubble.innerHTML = `<span class="text-red-400 font-medium">Error: ${err.message}. Please check if Ollama daemon is active.</span>`;
+        assistantBubble.innerHTML = `<span class="text-red-400 font-medium">Error: ${escapeHtml(err.message)}. Please check if Ollama daemon is active.</span>`;
       }
     } finally {
       this.setGeneratingState(false);
@@ -954,8 +1004,8 @@ class AppController {
 
       row.innerHTML = `
         <div>
-          <div class="font-bold text-gray-200 font-mono">${m.name}</div>
-          <div class="text-[11px] text-gray-400">Size: ${sizeGB} GB • Updated: ${modDate}</div>
+          <div class="font-bold text-gray-200 font-mono">${escapeHtml(m.name)}</div>
+          <div class="text-[11px] text-gray-400">Size: ${escapeHtml(sizeGB)} GB • Updated: ${escapeHtml(modDate)}</div>
         </div>
         <button class="delete-model-btn text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 px-2.5 py-1.5 rounded-lg border border-red-500/30 transition">
           Delete
